@@ -1,0 +1,11 @@
+# Never upload local env files, the local database or test output
+.env*
+!.env.example
+backend/.env*
+!backend/.env.example
+.pgdata
+backend/.pgdata
+test-results
+playwright-report
+e2e
+frontend/dist

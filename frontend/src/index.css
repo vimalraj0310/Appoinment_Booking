@@ -1,0 +1,54 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+
+@theme {
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+
+  /* Brand: clinical teal */
+  --color-brand-50: #f0fdfa;
+  --color-brand-100: #ccfbf1;
+  --color-brand-200: #99f6e4;
+  --color-brand-300: #5eead4;
+  --color-brand-400: #2dd4bf;
+  --color-brand-500: #14b8a6;
+  --color-brand-600: #0d9488;
+  --color-brand-700: #0f766e;
+  --color-brand-800: #115e59;
+  --color-brand-900: #134e4a;
+
+  --animate-toast: toast-in 0.2s ease-out;
+  --animate-pop: pop-in 0.15s ease-out;
+}
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes pop-in {
+  from { opacity: 0; transform: scale(0.97); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+html { -webkit-text-size-adjust: 100%; }
+body { @apply bg-slate-50 text-slate-900 antialiased; font-feature-settings: 'cv11', 'ss01'; }
+button, [role='button'], a, select, summary, label[for] { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+:focus-visible { outline: 2px solid var(--color-brand-500); outline-offset: 2px; }
+
+/* ---------- FullCalendar, restyled to match the design system ---------- */
+.fc { --fc-border-color: #e2e8f0; --fc-today-bg-color: #f0fdfa; --fc-now-indicator-color: #dc3c3d; --fc-page-bg-color: #fff; font-size: 0.8125rem; }
+.fc .fc-toolbar-title { font-size: 1rem; font-weight: 600; color: #0f172a; }
+.fc .fc-button { background: #fff; border: 1px solid #cbd5e1; color: #334155; font-weight: 500; font-size: 0.8125rem; padding: 0.35rem 0.7rem; box-shadow: none !important; text-transform: capitalize; }
+.fc .fc-button:hover { background: #f8fafc; border-color: #94a3b8; color: #0f172a; }
+.fc .fc-button-primary:not(:disabled).fc-button-active, .fc .fc-button-primary:not(:disabled):active { background: #0d9488; border-color: #0d9488; color: #fff; }
+.fc .fc-button-primary:disabled { background: #f1f5f9; border-color: #e2e8f0; color: #94a3b8; }
+.fc .fc-col-header-cell-cushion, .fc .fc-daygrid-day-number { color: #475569; font-weight: 500; padding: 6px; }
+.fc .fc-timegrid-slot-label-cushion, .fc .fc-timegrid-axis-cushion { color: #64748b; font-size: 0.75rem; }
+.fc-event { cursor: pointer; border-radius: 6px; border-width: 0 0 0 3px; padding: 1px 4px; font-size: 0.75rem; }
+.fc .fc-daygrid-event-dot { display: none; }
+.fc .fc-daygrid-dot-event { padding: 2px 4px; }
+.fc .fc-more-link { color: #0f766e; font-weight: 500; }
+@media (max-width: 640px) {
+  .fc .fc-toolbar { flex-direction: column; gap: 0.5rem; align-items: stretch; }
+  .fc .fc-toolbar-chunk { display: flex; justify-content: center; }
+}

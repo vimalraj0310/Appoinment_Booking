@@ -1,0 +1,474 @@
+// Clinic Appointment Booking — database schema
+//
+// Domain vocabulary (hospitals and clinics):
+//   Service          = consultation / procedure
+//   ServiceCategory  = department
+//   Employee         = doctor / practitioner
+//   Customer         = patient
+//
+// All primary keys are UUIDs. All timestamps are stored in UTC (timestamptz).
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum RoleName {
+  ADMIN
+  EMPLOYEE
+  CUSTOMER
+}
+
+enum AppointmentStatus {
+  PENDING
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum PaymentMethod {
+  CASH
+  ONLINE
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  CANCELLED
+  REFUNDED
+}
+
+enum RefundStatus {
+  NONE
+  REQUESTED
+  PROCESSED
+  FAILED
+}
+
+enum NotificationType {
+  BOOKING_CONFIRMATION
+  APPOINTMENT_CONFIRMED
+  CANCELLATION
+  RESCHEDULE
+  REMINDER
+  PASSWORD_RESET
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+  SKIPPED // email provider not configured: nothing was sent
+}
+
+model Role {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        RoleName @unique
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  users       User[]
+
+  @@map("roles")
+}
+
+model User {
+  id           String    @id @default(uuid()) @db.Uuid
+  roleId       String    @map("role_id") @db.Uuid
+  email        String    @unique
+  passwordHash String    @map("password_hash")
+  firstName    String    @map("first_name")
+  lastName     String    @map("last_name")
+  phone        String?
+  isActive     Boolean   @default(true) @map("is_active")
+  lastLoginAt  DateTime? @map("last_login_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt    DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  role                Role                       @relation(fields: [roleId], references: [id])
+  customer            Customer?
+  employee            Employee?
+  sessions            Session[]
+  passwordResetTokens PasswordResetToken[]
+  notifications       Notification[]
+  statusChanges       AppointmentStatusHistory[]
+  uploadedMedia       MediaFile[]
+
+  @@index([roleId])
+  @@index([lastName, firstName])
+  @@map("users")
+}
+
+// Refresh-token sessions. Only a SHA-256 hash of the token is stored.
+model Session {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  userAgent String?   @map("user_agent")
+  ipAddress String?   @map("ip_address")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+// Patient profile
+model Customer {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @unique @map("user_id") @db.Uuid
+  dateOfBirth DateTime? @map("date_of_birth") @db.Date
+  gender      String?
+  bloodGroup  String?   @map("blood_group")
+  address     String?
+  notes       String? // staff-only notes
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  user         User          @relation(fields: [userId], references: [id])
+  appointments Appointment[]
+
+  @@map("customers")
+}
+
+// Doctor / practitioner profile
+model Employee {
+  id            String    @id @default(uuid()) @db.Uuid
+  userId        String    @unique @map("user_id") @db.Uuid
+  title         String? // e.g. "Consultant Cardiologist"
+  qualification String? // e.g. "MBBS, MD"
+  bio           String?
+  avatarId      String?   @map("avatar_id") @db.Uuid
+  isActive      Boolean   @default(true) @map("is_active")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  user         User                  @relation(fields: [userId], references: [id])
+  avatar       MediaFile?            @relation("EmployeeAvatar", fields: [avatarId], references: [id], onDelete: SetNull)
+  services     EmployeeService[]
+  workingHours EmployeeWorkingHour[]
+  breaks       EmployeeBreak[]
+  holidays     EmployeeHoliday[]
+  specialDays  EmployeeSpecialDay[]
+  appointments Appointment[]
+
+  @@index([isActive])
+  @@map("employees")
+}
+
+// Department
+model ServiceCategory {
+  id          String    @id @default(uuid()) @db.Uuid
+  name        String    @unique
+  description String?
+  isActive    Boolean   @default(true) @map("is_active")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  services Service[]
+
+  @@map("service_categories")
+}
+
+// Consultation / procedure
+model Service {
+  id              String    @id @default(uuid()) @db.Uuid
+  categoryId      String?   @map("category_id") @db.Uuid
+  name            String
+  description     String?
+  durationMinutes Int       @map("duration_minutes")
+  bufferMinutes   Int       @default(0) @map("buffer_minutes")
+  price           Decimal   @db.Decimal(10, 2)
+  imageId         String?   @map("image_id") @db.Uuid
+  isActive        Boolean   @default(true) @map("is_active")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  category     ServiceCategory?  @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  image        MediaFile?        @relation("ServiceImage", fields: [imageId], references: [id], onDelete: SetNull)
+  employees    EmployeeService[]
+  appointments Appointment[]
+
+  @@index([categoryId])
+  @@index([isActive])
+  @@index([name])
+  @@map("services")
+}
+
+model EmployeeService {
+  employeeId String   @map("employee_id") @db.Uuid
+  serviceId  String   @map("service_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  service  Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@id([employeeId, serviceId])
+  @@index([serviceId])
+  @@map("employee_services")
+}
+
+// Weekly schedule: one row per weekday (0 = Sunday … 6 = Saturday).
+// Times are "HH:mm" wall-clock times in the business time zone.
+model EmployeeWorkingHour {
+  id         String   @id @default(uuid()) @db.Uuid
+  employeeId String   @map("employee_id") @db.Uuid
+  dayOfWeek  Int      @map("day_of_week") @db.SmallInt
+  isWorking  Boolean  @default(true) @map("is_working")
+  startTime  String   @map("start_time") @db.VarChar(5)
+  endTime    String   @map("end_time") @db.VarChar(5)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, dayOfWeek])
+  @@map("employee_working_hours")
+}
+
+// Recurring breaks (lunch etc.) per weekday.
+model EmployeeBreak {
+  id         String   @id @default(uuid()) @db.Uuid
+  employeeId String   @map("employee_id") @db.Uuid
+  dayOfWeek  Int      @map("day_of_week") @db.SmallInt
+  startTime  String   @map("start_time") @db.VarChar(5)
+  endTime    String   @map("end_time") @db.VarChar(5)
+  label      String   @default("Lunch break")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, dayOfWeek])
+  @@map("employee_breaks")
+}
+
+// Holidays / unavailable dates (inclusive date range).
+model EmployeeHoliday {
+  id         String   @id @default(uuid()) @db.Uuid
+  employeeId String   @map("employee_id") @db.Uuid
+  startDate  DateTime @map("start_date") @db.Date
+  endDate    DateTime @map("end_date") @db.Date
+  reason     String?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, startDate, endDate])
+  @@map("employee_holidays")
+}
+
+// Special working day: overrides the weekly schedule for one date
+// (for example a Sunday clinic, or shorter hours on a particular day).
+model EmployeeSpecialDay {
+  id         String   @id @default(uuid()) @db.Uuid
+  employeeId String   @map("employee_id") @db.Uuid
+  date       DateTime @db.Date
+  startTime  String   @map("start_time") @db.VarChar(5)
+  endTime    String   @map("end_time") @db.VarChar(5)
+  note       String?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, date])
+  @@map("employee_special_days")
+}
+
+model Appointment {
+  id              String            @id @default(uuid()) @db.Uuid
+  reference       String            @unique
+  customerId      String            @map("customer_id") @db.Uuid
+  employeeId      String            @map("employee_id") @db.Uuid
+  serviceId       String            @map("service_id") @db.Uuid
+  startTime       DateTime          @map("start_time") @db.Timestamptz(6)
+  endTime         DateTime          @map("end_time") @db.Timestamptz(6)
+  // endTime + buffer: the doctor is not bookable again before this instant
+  blockedUntil    DateTime          @map("blocked_until") @db.Timestamptz(6)
+  status          AppointmentStatus @default(PENDING)
+  // snapshots taken at booking time
+  durationMinutes Int               @map("duration_minutes")
+  bufferMinutes   Int               @default(0) @map("buffer_minutes")
+  price           Decimal           @db.Decimal(10, 2)
+  currency        String            @default("INR") @db.VarChar(3)
+  contactName     String            @map("contact_name")
+  contactPhone    String            @map("contact_phone")
+  contactEmail    String            @map("contact_email")
+  customerNotes   String?           @map("customer_notes") // reason for visit
+  internalNotes   String?           @map("internal_notes") // staff only
+  cancelReason    String?           @map("cancel_reason")
+  cancelledAt     DateTime?         @map("cancelled_at") @db.Timestamptz(6)
+  reminderSentAt  DateTime?         @map("reminder_sent_at") @db.Timestamptz(6)
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt       DateTime?         @map("deleted_at") @db.Timestamptz(6)
+
+  customer      Customer                   @relation(fields: [customerId], references: [id])
+  employee      Employee                   @relation(fields: [employeeId], references: [id])
+  service       Service                    @relation(fields: [serviceId], references: [id])
+  statusHistory AppointmentStatusHistory[]
+  payments      Payment[]
+  notifications Notification[]
+
+  // Two EXCLUDE constraints (see the init migration) additionally guarantee
+  // that active appointments never overlap for one doctor or one patient.
+  @@index([employeeId, startTime])
+  @@index([customerId, startTime])
+  @@index([serviceId])
+  @@index([status])
+  @@index([startTime])
+  @@map("appointments")
+}
+
+model AppointmentStatusHistory {
+  id            String             @id @default(uuid()) @db.Uuid
+  appointmentId String             @map("appointment_id") @db.Uuid
+  fromStatus    AppointmentStatus? @map("from_status")
+  toStatus      AppointmentStatus  @map("to_status")
+  changedById   String?            @map("changed_by_id") @db.Uuid
+  note          String?
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  changedBy   User?       @relation(fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([appointmentId, createdAt])
+  @@map("appointment_status_history")
+}
+
+// One row per payment attempt / transaction. Card data is never stored:
+// online payments only keep the provider's order / payment / refund ids.
+model Payment {
+  id                String        @id @default(uuid()) @db.Uuid
+  appointmentId     String        @map("appointment_id") @db.Uuid
+  amount            Decimal       @db.Decimal(10, 2)
+  currency          String        @default("INR") @db.VarChar(3)
+  method            PaymentMethod
+  status            PaymentStatus @default(PENDING)
+  provider          String? // "razorpay" for online payments
+  providerOrderId   String?       @unique @map("provider_order_id")
+  providerPaymentId String?       @unique @map("provider_payment_id")
+  providerRefundId  String?       @map("provider_refund_id")
+  refundStatus      RefundStatus  @default(NONE) @map("refund_status")
+  refundAmount      Decimal?      @map("refund_amount") @db.Decimal(10, 2)
+  refundedAt        DateTime?     @map("refunded_at") @db.Timestamptz(6)
+  paidAt            DateTime?     @map("paid_at") @db.Timestamptz(6)
+  note              String?
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@index([appointmentId])
+  @@index([status, paidAt])
+  @@map("payments")
+}
+
+model Notification {
+  id            String             @id @default(uuid()) @db.Uuid
+  userId        String             @map("user_id") @db.Uuid
+  appointmentId String?            @map("appointment_id") @db.Uuid
+  type          NotificationType
+  recipient     String // email address the message was addressed to
+  subject       String
+  body          String
+  status        NotificationStatus @default(PENDING)
+  error         String?
+  sentAt        DateTime?          @map("sent_at") @db.Timestamptz(6)
+  readAt        DateTime?          @map("read_at") @db.Timestamptz(6)
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  appointment Appointment? @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([appointmentId])
+  @@index([status])
+  @@map("notifications")
+}
+
+// Single-row table (id is always the fixed UUID below).
+model BusinessSettings {
+  id                       String   @id @default("00000000-0000-0000-0000-000000000001") @db.Uuid
+  businessName             String   @default("CityCare Clinic") @map("business_name")
+  logoId                   String?  @map("logo_id") @db.Uuid
+  address                  String?
+  phone                    String?
+  email                    String?
+  timezone                 String   @default("Asia/Kolkata")
+  currency                 String   @default("INR") @db.VarChar(3)
+  // [{ dayOfWeek: 0-6, isOpen: boolean, open: "HH:mm", close: "HH:mm" }]
+  workingHours             Json     @map("working_hours")
+  cancellationPolicy       String?  @map("cancellation_policy")
+  // patients may cancel / reschedule until this many hours before the start
+  cancellationWindowHours  Int      @default(24) @map("cancellation_window_hours")
+  minAdvanceBookingMinutes Int      @default(60) @map("min_advance_booking_minutes")
+  maxAdvanceBookingDays    Int      @default(60) @map("max_advance_booking_days")
+  slotIntervalMinutes      Int      @default(15) @map("slot_interval_minutes")
+  autoConfirmBookings      Boolean  @default(false) @map("auto_confirm_bookings")
+  reminderHoursBefore      Int      @default(24) @map("reminder_hours_before")
+  createdAt                DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  logo MediaFile? @relation("BusinessLogo", fields: [logoId], references: [id], onDelete: SetNull)
+
+  @@map("business_settings")
+}
+
+// Uploaded images (service images, logo, doctor photos). Stored in the
+// database because Vercel functions have no persistent disk. Max 2 MB each.
+model MediaFile {
+  id           String   @id @default(uuid()) @db.Uuid
+  filename     String
+  mimeType     String   @map("mime_type")
+  size         Int
+  data         Bytes
+  uploadedById String?  @map("uploaded_by_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  uploadedBy User?              @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  services   Service[]          @relation("ServiceImage")
+  employees  Employee[]         @relation("EmployeeAvatar")
+  settings   BusinessSettings[] @relation("BusinessLogo")
+
+  @@map("media_files")
+}
